@@ -15,6 +15,10 @@ compilada** é publicada com etiquetas `vAAAA.MM.N`.
   (`ferramentas/notas.py`). "Run workflow" publica na hora. Sem contribuição aceita, nada sai.
 - `resumo.json` junto da base: contagens e a lista de pacotes, com autor e poços de cada um,
   para o SIAPP saber o que mudou sem baixar a base inteira.
+### Segurança
+- Os robôs do repositório usam versões fixas das ferramentas do GitHub e só a permissão de que precisam.
+- [SECURITY.md](SECURITY.md): como avisar de uma falha sem expô-la (por exemplo, um pacote que faça o robô ou o
+  SIAPP se comportar de forma estranha).
 ### Mudado
 - O repositório passou a se chamar **Comunidade** (antes `SIAPP-dados`); endereços do README,
   da citação e dos esquemas atualizados.
