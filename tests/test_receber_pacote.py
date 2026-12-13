@@ -117,3 +117,34 @@ def test_resumo_curto_no_singular_e_no_plural():
     assert rp.resumo_curto({"correcoes": 0, "palavras": 0, "fatos": 3, "interpretacoes": 2}) == \
         "3 dados transcritos, 2 interpretações"
     assert rp.resumo_curto({"correcoes": 0, "palavras": 0, "fatos": 0, "interpretacoes": 0}) == "vocabulário"
+
+
+def test_textos_do_pacote_nao_viram_formatacao_nem_mencao():
+    r = {"autor": {"nome": "Maria @fulano [clique](https://x.example) <img src=x onerror=y>",
+                   "instituicao": "UF\nAL ![i](x)"},
+         "login": "maria", "arquivo": "a.json", "conflitos": ["a.json: CONFLITO com @outro"],
+         "itens": {"correcoes": 1, "palavras": 0, "fatos": 0, "interpretacoes": 0, "pocos": ["1-ABC-1 **x**"]}}
+    texto = rp.texto_pr(r, 7)
+    assert "@fulano" not in texto and "@outro" not in texto       # sem avisar outra pessoa
+    assert "\\[clique\\]\\(" in texto and "\\<img" in texto and "\\*\\*x\\*\\*" in texto   # aparece como texto
+    assert "[clique](" not in texto and " <img" not in texto and " **x**" not in texto
+    assert "@maria" in texto                                     # o login de quem enviou continua
+    assert texto.count("\n") == rp.texto_pr({**r, "autor": {"nome": "Maria", "instituicao": "UFAL"}}, 7).count("\n")
+    assert len(rp.texto_seguro("x" * 500, 80)) == 80
+
+
+def test_nome_no_titulo_e_no_commit_sem_caracteres_perigosos(pacote, tmp_path, monkeypatch):
+    pacote = {**pacote, "autor": {**pacote["autor"], "nome": 'Ana "$(x)" <a@b> `y`'}}
+    issue, comentarios = _issue(pacote)
+    raiz = tmp_path / "repo"
+    shutil.copytree(os.path.join(RAIZ, "esquema"), raiz / "esquema")
+    (raiz / "contribuicoes").mkdir()
+    monkeypatch.setattr(rp, "RAIZ", str(raiz))
+    monkeypatch.setattr(rp.validar, "RAIZ", str(raiz))
+    (tmp_path / "i.json").write_text(json.dumps(issue))
+    (tmp_path / "c.json").write_text(json.dumps(comentarios))
+    saida_gh = tmp_path / "gh_output"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(saida_gh))
+    assert rp.main(["x", str(tmp_path / "i.json"), str(tmp_path / "c.json"), str(tmp_path / "s")]) == 0
+    nome = [l for l in saida_gh.read_text(encoding="utf-8").splitlines() if l.startswith("nome=")][0]
+    assert not any(c in nome for c in '"<>@`$\\')

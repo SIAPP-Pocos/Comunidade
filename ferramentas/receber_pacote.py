@@ -151,6 +151,19 @@ def receber(issue: dict, comentarios: list[dict], pasta_contrib: str) -> dict:
             "conflitos": [e for e in erros if "CONFLITO" in e]}
 
 
+_MARKDOWN = re.compile(r"([\\`*_\[\]()<>#!|~])")
+
+
+def texto_seguro(t, limite: int = 120) -> str:
+    """Texto vindo do pacote (nome, instituição, poço…) pronto para o pull request: uma linha só, sem caractere de
+    controle, curto, sem formatação Markdown/HTML e sem @menção (que avisaria outra pessoa no GitHub)."""
+    t = "".join(c if unicodedata.category(c)[0] != "C" else " " for c in str(t or ""))
+    t = re.sub(r"\s+", " ", t).strip()
+    if len(t) > limite:
+        t = t[:limite - 1].rstrip() + "…"
+    return _MARKDOWN.sub(r"\\\1", t).replace("@", "@\u2060")
+
+
 def _n(n: int, um: str, varios: str) -> str:
     return f"{n} {um if n == 1 else varios}"
 
@@ -166,15 +179,16 @@ def resumo_curto(it: dict) -> str:
 
 def texto_pr(r: dict, numero_issue: int) -> str:
     a, it = r["autor"], r["itens"]
-    quem = a.get("nome", "?") + (f" ({a['instituicao']})" if a.get("instituicao") else "")
+    quem = texto_seguro(a.get("nome") or "?", 80) + (f" ({texto_seguro(a['instituicao'], 80)})" if a.get("instituicao") else "")
+    pocos = [texto_seguro(p, 40) for p in it["pocos"][:30]]
     linhas = [f"Pacote enviado pelo SIAPP por @{r['login']} — {quem}.", "",
               f"- Correções de OCR: {it['correcoes']}", f"- Palavras do vocabulário: {it['palavras']}",
               f"- Dados transcritos (fatos): {it['fatos']}", f"- Interpretações de perfil: {it['interpretacoes']}",
-              f"- Poços: {', '.join(it['pocos'][:30]) or '—'}{' …' if len(it['pocos']) > 30 else ''}", "",
+              f"- Poços: {', '.join(pocos) or '—'}{' …' if len(it['pocos']) > 30 else ''}", "",
               f"Arquivo: `contribuicoes/{r['arquivo']}`. A validação passou."]
     if r["conflitos"]:
         linhas += ["", "**Conflitos com contribuições já aceitas (resolver na revisão):**"]
-        linhas += [f"- {e}" for e in r["conflitos"][:30]]
+        linhas += [f"- {texto_seguro(e, 300)}" for e in r["conflitos"][:30]]
     linhas += ["", "Revisão: confira uma amostra das correções e todos os fatos novos na imagem da página no REATE "
                "(documento, página e caixa estão no pacote). Aceitar publica a base nova sozinho.",
                "", f"Closes #{numero_issue}"]
@@ -205,7 +219,9 @@ def main(argv: list[str]) -> int:
         f.write(texto_pr(r, issue["number"]))
     with open(os.path.join(saida, "resultado.json"), "w", encoding="utf-8") as f:
         json.dump(r, f, ensure_ascii=False)
-    nome = re.sub(r"[<>\r\n\"]", "", (r["autor"].get("nome") or r["login"]))[:80].strip() or r["login"]
+    # o nome vai para o título do pull request e para o autor do commit: uma linha, sem <, >, aspas nem @
+    nome = "".join(c for c in str(r["autor"].get("nome") or "") if unicodedata.category(c)[0] != "C")
+    nome = re.sub(r"\s+", " ", re.sub(r"[<>\"@`$\\]", "", nome))[:80].strip() or r["login"]
     it = r["itens"]
     with open(os.environ.get("GITHUB_OUTPUT", os.devnull), "a", encoding="utf-8") as f:
         f.write(f"arquivo={r['arquivo']}\nnome={nome}\n")
