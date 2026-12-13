@@ -62,4 +62,7 @@ imagem da página no REATE (documento, página e caixa estão no próprio pacote
 Assim que o pull request é aceito, o GitHub publica sozinho uma versão nova da base, e o
 SIAPP de quem usa avisa que há novidade.
 
+Pacote errado, falso, ofensivo ou em massa é fechado sem entrar na base, e quem insistir pode ser bloqueado: ver
+[Moderação](docs/moderacao.md).
+
 Ao participar, você concorda com o [Código de conduta](CODE_OF_CONDUCT.md).

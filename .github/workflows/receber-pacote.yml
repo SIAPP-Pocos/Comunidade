@@ -5,34 +5,46 @@ name: receber pacote
 # quem enviou, para o mantenedor revisar. Nada do que vem na issue é executado: o conteúdo é lido como dado por
 # ferramentas/receber_pacote.py. Pull requests abertos pelo GitHub Actions precisam da opção "Allow GitHub
 # Actions to create and approve pull requests" (Settings › Actions › General).
+#
+# Dois passos, cada um com o mínimo de permissão:
+#   conferir  só lê (a issue, os comentários e o repositório) e prepara o arquivo e os textos;
+#   responder grava (o ramo, o pull request, o comentário e a etiqueta), sem ler nada da issue de novo.
+# Limite de pacotes por pessoa por dia: desligado; para ligar, variável LIMITE_PACOTES_POR_DIA (ferramentas/limite_envios.py).
 on:
   issues:
     types: [opened]
   issue_comment:
     types: [created]
 
-permissions:
-  contents: write
-  pull-requests: write
-  issues: write
+permissions: {}
 
 concurrency:
   group: receber-pacote-${{ github.event.issue.number }}
   cancel-in-progress: false
 
 jobs:
-  receber:
+  conferir:
     if: >-
       github.event.issue.pull_request == null &&
       github.event.issue.state == 'open' &&
       contains(github.event.issue.body, '<!-- siapp-pacote') &&
       (github.event_name == 'issues' || github.event.comment.user.login == github.event.issue.user.login)
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: read
+    outputs:
+      resultado: ${{ steps.limite.outputs.resultado || steps.rec.outputs.resultado }}
+      arquivo: ${{ steps.rec.outputs.arquivo }}
+      nome: ${{ steps.rec.outputs.nome }}
+      titulo: ${{ steps.rec.outputs.titulo }}
     env:
       GH_TOKEN: ${{ github.token }}
       N: ${{ github.event.issue.number }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0   # v7
         with:
           python-version: "3.12"
@@ -51,42 +63,98 @@ jobs:
           gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/issues/$N/comments" \
             | python -c 'import json, sys; print(json.dumps([c for p in json.load(sys.stdin) for c in p]))' \
             > "$RUNNER_TEMP/rec/comentarios.json"
+      - name: Limite de pacotes por dia
+        if: steps.ja.outputs.sim != '1' && vars.LIMITE_PACOTES_POR_DIA != '' && vars.LIMITE_PACOTES_POR_DIA != '0'
+        id: limite
+        env:
+          LIMITE: ${{ vars.LIMITE_PACOTES_POR_DIA }}
+          LOGIN: ${{ github.event.issue.user.login }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/rec/saida"
+          gh api "repos/$GITHUB_REPOSITORY/issues?creator=$LOGIN&state=all&sort=created&direction=desc&per_page=100" \
+            > "$RUNNER_TEMP/rec/do_autor.json"
+          set +e
+          python ferramentas/limite_envios.py "$RUNNER_TEMP/rec/issue.json" "$RUNNER_TEMP/rec/do_autor.json" "$LIMITE" \
+            > "$RUNNER_TEMP/rec/saida/limite.md"
+          if [ $? -eq 3 ]; then echo "resultado=limite" >> "$GITHUB_OUTPUT"; fi
       - name: Juntar, conferir e validar
-        if: steps.ja.outputs.sim != '1'
+        if: steps.ja.outputs.sim != '1' && steps.limite.outputs.resultado != 'limite'
         id: rec
         run: |
           set +e
           python ferramentas/receber_pacote.py "$RUNNER_TEMP/rec/issue.json" "$RUNNER_TEMP/rec/comentarios.json" "$RUNNER_TEMP/rec/saida"
           case $? in 0) r=pronto ;; 2) r=incompleto ;; *) r=recusado ;; esac
           echo "resultado=$r" >> "$GITHUB_OUTPUT"
-      - name: Abrir o pull request
-        if: steps.ja.outputs.sim != '1' && steps.rec.outputs.resultado == 'pronto'
+      - name: Guardar para o próximo passo
+        if: steps.rec.outputs.resultado == 'pronto' || steps.rec.outputs.resultado == 'recusado' || steps.limite.outputs.resultado == 'limite'
         env:
           ARQUIVO: ${{ steps.rec.outputs.arquivo }}
-          NOME: ${{ steps.rec.outputs.nome }}
-          TITULO: ${{ steps.rec.outputs.titulo }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/passar/contribuicoes"
+          cp "$RUNNER_TEMP"/rec/saida/*.md "$RUNNER_TEMP/passar/" 2>/dev/null || true
+          if [ -n "$ARQUIVO" ]; then cp "contribuicoes/$ARQUIVO" "$RUNNER_TEMP/passar/contribuicoes/"; fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
+        if: steps.rec.outputs.resultado == 'pronto' || steps.rec.outputs.resultado == 'recusado' || steps.limite.outputs.resultado == 'limite'
+        with:
+          name: pacote-issue-${{ github.event.issue.number }}
+          path: ${{ runner.temp }}/passar/
+          retention-days: 1
+
+  responder:
+    needs: conferir
+    if: needs.conferir.outputs.resultado == 'pronto' || needs.conferir.outputs.resultado == 'recusado' || needs.conferir.outputs.resultado == 'limite'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write          # o ramo do pacote
+      pull-requests: write     # o pull request
+      issues: write            # o comentário, a etiqueta e fechar a issue
+    env:
+      GH_TOKEN: ${{ github.token }}
+      N: ${{ github.event.issue.number }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333   # v8.0.2
+        with:
+          name: pacote-issue-${{ github.event.issue.number }}
+          path: ${{ runner.temp }}/passar
+      - name: Abrir o pull request
+        if: needs.conferir.outputs.resultado == 'pronto'
+        env:
+          ARQUIVO: ${{ needs.conferir.outputs.arquivo }}
+          NOME: ${{ needs.conferir.outputs.nome }}
+          TITULO: ${{ needs.conferir.outputs.titulo }}
           LOGIN: ${{ github.event.issue.user.login }}
           ID_USUARIO: ${{ github.event.issue.user.id }}
         run: |
+          case "$ARQUIVO" in ""|*/*|*..*) echo "nome de arquivo inesperado"; exit 1 ;; esac
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           ramo="pacote/issue-$N-$GITHUB_RUN_ID"
           git switch -c "$ramo"
+          cp "$RUNNER_TEMP/passar/contribuicoes/$ARQUIVO" "contribuicoes/$ARQUIVO"
           git add "contribuicoes/$ARQUIVO"
           git commit -q --author="$NOME <$ID_USUARIO+$LOGIN@users.noreply.github.com>" -m "$TITULO (#$N)"
           git push -q origin "$ramo"
-          url=$(gh pr create --base main --head "$ramo" --title "$TITULO" --body-file "$RUNNER_TEMP/rec/saida/pr.md")
+          url=$(gh pr create --base main --head "$ramo" --title "$TITULO" --body-file "$RUNNER_TEMP/passar/pr.md")
           numero="${url##*/}"
           gh label create "pacote recebido" --color 0e8a16 --description "Virou pull request" --force >/dev/null
           gh issue edit "$N" --add-label "pacote recebido"
-          printf '<!-- siapp-pr: %s -->\nRecebido e conferido. Virou o pull request %s, que agora espera a revisão. Quando for aceito, a base nova sai sozinha.\n' "$numero" "$url" > "$RUNNER_TEMP/rec/comentario.md"
-          gh issue comment "$N" --body-file "$RUNNER_TEMP/rec/comentario.md"
+          printf '<!-- siapp-pr: %s -->\nRecebido e conferido. Virou o pull request %s, que agora espera a revisão. Quando for aceito, a base nova sai sozinha.\n' "$numero" "$url" > "$RUNNER_TEMP/comentario.md"
+          gh issue comment "$N" --body-file "$RUNNER_TEMP/comentario.md"
       - name: Avisar que não serviu
-        if: steps.ja.outputs.sim != '1' && steps.rec.outputs.resultado == 'recusado'
+        if: needs.conferir.outputs.resultado == 'recusado'
         run: |
-          { echo '<!-- siapp-erro -->'; echo 'O pacote não pôde ser recebido:'; echo; cat "$RUNNER_TEMP/rec/saida/erro.md"; echo;
-            echo 'Nada foi gravado. Corrija no SIAPP e envie de novo.'; } > "$RUNNER_TEMP/rec/comentario.md"
-          gh issue comment "$N" --body-file "$RUNNER_TEMP/rec/comentario.md"
+          { echo '<!-- siapp-erro -->'; echo 'O pacote não pôde ser recebido:'; echo; cat "$RUNNER_TEMP/passar/erro.md"; echo;
+            echo 'Nada foi gravado. Corrija no SIAPP e envie de novo.'; } > "$RUNNER_TEMP/comentario.md"
+          gh issue comment "$N" --body-file "$RUNNER_TEMP/comentario.md"
           gh label create "pacote recusado" --color d93f0b --description "Não passou na conferência" --force >/dev/null
           gh issue edit "$N" --add-label "pacote recusado"
+          gh issue close "$N" --reason "not planned"
+      - name: Avisar que passou do limite do dia
+        if: needs.conferir.outputs.resultado == 'limite'
+        run: |
+          { echo '<!-- siapp-erro -->'; cat "$RUNNER_TEMP/passar/limite.md"; } > "$RUNNER_TEMP/comentario.md"
+          gh issue comment "$N" --body-file "$RUNNER_TEMP/comentario.md"
+          gh label create "limite do dia" --color fbca04 --description "Passou do limite de pacotes por dia" --force >/dev/null
+          gh issue edit "$N" --add-label "limite do dia"
           gh issue close "$N" --reason "not planned"

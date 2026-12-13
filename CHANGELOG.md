@@ -16,6 +16,12 @@ compilada** é publicada com etiquetas `vAAAA.MM.N`.
 - `resumo.json` junto da base: contagens e a lista de pacotes, com autor e poços de cada um,
   para o SIAPP saber o que mudou sem baixar a base inteira.
 ### Segurança
+- O robô que recebe os pacotes trabalha em dois passos: o que lê o pacote não pode gravar nada no repositório.
+- Nome, instituição e poços do pacote aparecem no pull request como texto simples: sem link, imagem ou menção a
+  outras pessoas.
+- Limite de pacotes por pessoa por dia, desligado por enquanto (o mantenedor liga quando precisar).
+- [Moderação](docs/moderacao.md): o que acontece com pacote errado, falso, ofensivo ou em massa, e como uma base com
+  problema é substituída.
 - Os robôs do repositório usam versões fixas das ferramentas do GitHub e só a permissão de que precisam.
 - [SECURITY.md](SECURITY.md): como avisar de uma falha sem expô-la (por exemplo, um pacote que faça o robô ou o
   SIAPP se comportar de forma estranha).
