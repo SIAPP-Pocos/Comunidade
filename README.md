@@ -25,6 +25,7 @@ vocabulario/        dicionário de domínio da comunidade
 ferramentas/
   validar.py        confere cada contribuição (roda automaticamente em todo pull request)
   compilar.py       junta tudo numa base única (SQLite + JSON)
+  dados_anp.py      prepara a cópia mensal dos dados públicos da ANP
 tests/dados/        pacotes exportados de verdade pelo SIAPP: o contrato entre os repositórios
 ```
 
@@ -54,6 +55,12 @@ tests/dados/        pacotes exportados de verdade pelo SIAPP: o contrato entre o
 
 `contribuicoes/exemplo.json` mostra o formato e não entra na base.
 
+## Dados públicos da ANP
+
+Separados das contribuições, a **tabela de poços** e a **produção** (por poço e por zona) da ANP são copiadas todo mês
+para a publicação [Dados públicos da ANP](https://github.com/SIAPP-Pocos/Comunidade/releases/tag/dados-anp), em um
+arquivo por ano. O que tem lá, como citar e como o robô confere: [Dados da ANP](docs/dados-anp.md).
+
 ## Princípios
 
 - **Nenhum arquivo original do REATE fica aqui.** Documentos são identificados pelo
@@ -65,9 +72,12 @@ tests/dados/        pacotes exportados de verdade pelo SIAPP: o contrato entre o
 
 ## Licença e citação
 
-Os dados deste repositório estão sob **Creative Commons Atribuição 4.0 (CC-BY 4.0)** —
+As contribuições e a base compilada estão sob **Creative Commons Atribuição 4.0 (CC-BY 4.0)** —
 uso livre, inclusive comercial, **com citação**. Ver [`LICENSE`](LICENSE) e
 [`CITATION.cff`](CITATION.cff). Ao contribuir, você licencia sua contribuição nos mesmos termos.
+
+A cópia dos dados públicos da ANP **não** entra nessa licença: vale a autorização da ANP, sem fins lucrativos e com a
+fonte citada ([detalhe](docs/dados-anp.md#uso-e-citação)).
 
 O acervo original pertence à ANP e é disponibilizado publicamente pelo REATE; esta
 base contém apenas referências, correções e dados derivados.

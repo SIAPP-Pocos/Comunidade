@@ -1,0 +1,152 @@
+name: dados da ANP
+
+# Todo mês: busca na ANP a tabela de poços e a produção, confere e publica em Releases, na etiqueta fixa "dados-anp".
+# Se algo encolheu ou mudou de formato, não publica e abre uma issue. Detalhe em docs/dados-anp.md.
+#
+# A publicação "dados-anp" NUNCA pode ser a "latest": é na latest que o SIAPP procura a base das contribuições. Por
+# isso ela sai como pré-lançamento e com --latest=false, e o fim do passo confere.
+#
+# Três passos, cada um com o mínimo de permissão: preparar (só lê), publicar (grava a publicação), avisar (issue).
+on:
+  schedule:
+    - cron: "23 9 6 * *"           # dia 6, às 6h23 de Brasília
+  workflow_dispatch:
+    inputs:
+      aceitar_reducao:
+        description: "Publicar mesmo que a ANP tenha tirado linhas, meses ou anos (depois de conferir)"
+        type: boolean
+        default: false
+  pull_request:                    # ensaio: prepara tudo e não publica
+    paths:
+      - ".github/workflows/dados-anp.yml"
+      - "ferramentas/dados_anp.py"
+
+permissions: {}
+
+concurrency:
+  group: dados-anp-${{ github.event_name == 'pull_request' && github.ref || 'publicar' }}
+  cancel-in-progress: false
+
+env:
+  ETIQUETA: dados-anp
+
+jobs:
+  preparar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    outputs:
+      mudou: ${{ steps.preparar.outputs.mudou }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0   # v7
+        with:
+          python-version: "3.12"
+      - name: O que já está publicado
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/anterior"
+          # sem a publicação é a primeira vez; com ela, falhar ao ler o índice interrompe (senão a conferência seria pulada)
+          etiquetas=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')
+          if grep -qx "$ETIQUETA" <<< "$etiquetas"; then
+            gh release download "$ETIQUETA" --pattern indice.json --dir "$RUNNER_TEMP/anterior"
+          fi
+      - name: Buscar e conferir
+        id: preparar
+        env:
+          ACEITAR: ${{ inputs.aceitar_reducao }}
+        run: |
+          opcoes=()
+          if [ "$ACEITAR" = "true" ]; then opcoes+=(--aceitar-reducao); fi
+          python ferramentas/dados_anp.py "$RUNNER_TEMP/saida" --anterior "$RUNNER_TEMP/anterior/indice.json" "${opcoes[@]}"
+          echo "mudou=$(jq -r .mudou "$RUNNER_TEMP/saida/indice.json")" >> "$GITHUB_OUTPUT"
+          cat "$RUNNER_TEMP/saida/notas.md" >> "$GITHUB_STEP_SUMMARY"
+          du -sh "$RUNNER_TEMP/saida"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
+        if: always()
+        with:
+          name: dados-anp
+          path: ${{ runner.temp }}/saida/
+          retention-days: 5
+          compression-level: 0
+
+  publicar:
+    needs: preparar
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write              # a publicação
+      actions: write               # manter o agendamento ligado
+      issues: write                # fechar o aviso que ficou resolvido
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333   # v8.0.2
+        if: needs.preparar.outputs.mudou == 'true'
+        with:
+          name: dados-anp
+          path: saida
+      - name: Publicar
+        if: needs.preparar.outputs.mudou == 'true'
+        run: |
+          antes=$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)
+          if ! gh release view "$ETIQUETA" >/dev/null 2>&1; then
+            gh release create "$ETIQUETA" --target "$GITHUB_SHA" --prerelease --latest=false \
+              --title "Dados públicos da ANP" --notes-file saida/notas.md
+          fi
+          # primeiro os arquivos novos, depois o índice que aponta para eles, e só então saem os velhos
+          find saida -name '*.csv.gz' -print0 | xargs -0 -r -n 10 gh release upload "$ETIQUETA" --clobber
+          gh release upload "$ETIQUETA" saida/indice.json --clobber
+          gh release edit "$ETIQUETA" --prerelease --latest=false --notes-file saida/notas.md
+          jq -r '.cadastro.arquivo, .producao_poco[].arquivo, .producao_zona[].arquivo, "indice.json"' saida/indice.json \
+            | LC_ALL=C sort > valem.txt
+          id=$(gh api "repos/$GH_REPO/releases/tags/$ETIQUETA" --jq .id)
+          gh api --paginate "repos/$GH_REPO/releases/$id/assets?per_page=100" --jq '.[].name' | LC_ALL=C sort > tem.txt
+          faltam=$(LC_ALL=C comm -23 valem.txt tem.txt)
+          if [ -n "$faltam" ]; then echo "::error::faltam arquivos na publicação: $faltam"; exit 1; fi
+          LC_ALL=C comm -13 valem.txt tem.txt > saem.txt
+          while read -r velho; do gh release delete-asset "$ETIQUETA" "$velho" --yes; done < saem.txt
+          depois=$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)
+          if [ "$antes" != "$depois" ]; then echo "::error::a latest mudou de $antes para $depois"; exit 1; fi
+      - name: Manter o agendamento ligado
+        # o GitHub desliga agendamentos de repositórios públicos parados há 60 dias
+        continue-on-error: true
+        run: gh api -X PUT "repos/$GH_REPO/actions/workflows/dados-anp.yml/enable"
+      - name: Fechar o aviso resolvido
+        continue-on-error: true
+        run: |
+          for n in $(gh issue list --state open --label "dados da ANP" --json number --jq '.[].number'); do
+            gh issue close "$n" --comment "Resolvido: a cópia dos dados da ANP passou na conferência."
+          done
+
+  avisar:
+    needs: [preparar, publicar]
+    if: failure() && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333   # v8.0.2
+        continue-on-error: true
+        with:
+          name: dados-anp
+          path: saida
+      - name: Abrir ou atualizar o aviso
+        run: |
+          { echo "A cópia mensal dos dados da ANP não foi atualizada. A publicação anterior continua valendo."; echo
+            if [ -s saida/problemas.md ]; then head -c 20000 saida/problemas.md; else echo "O motivo está no registro da execução."; fi
+            echo; echo "Execução: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"; echo
+            echo "O que fazer: [dados da ANP]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/main/docs/dados-anp.md#quando-o-robô-avisa)."
+          } > aviso.md
+          gh label create "dados da ANP" --color 1d76db --description "Cópia mensal dos dados públicos" --force >/dev/null
+          n=$(gh issue list --state open --label "dados da ANP" --json number --jq '.[0].number // empty')
+          if [ -n "$n" ]; then gh issue comment "$n" --body-file aviso.md
+          else gh issue create --title "Dados da ANP: a atualização do mês não saiu" --label "dados da ANP" --body-file aviso.md; fi
