@@ -34,9 +34,10 @@ mesmo campo, poço, mês e instalação (ou zona), vale o mais novo.
 
 O workflow `dados da ANP` roda no dia 6 de cada mês (e em Actions › dados da ANP › **Run workflow**, a qualquer hora):
 
-1. pergunta à ANP quais arquivos mudaram desde a última vez e baixa só os anos afetados;
+1. baixa os arquivos da ANP (uns 25 minutos) e compara com a publicação anterior. O site da ANP não informa quando um
+   arquivo mudou; se passar a informar, o robô baixa só os anos afetados;
 2. confere as colunas, as linhas e os meses contra a publicação anterior;
-3. publica os arquivos novos, depois o índice, e só então apaga os que saíram. Se nada mudou, não publica.
+3. publica só os arquivos que mudaram, depois o índice, e só então apaga os que saíram. Se nada mudou, não publica.
 
 ## Quando o robô avisa
 
