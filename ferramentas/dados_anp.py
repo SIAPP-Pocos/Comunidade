@@ -143,7 +143,7 @@ class Baixador:
 
     def _pedir(self, url: str, metodo: str) -> tuple[bytes, dict]:
         erro = ""
-        for n in range(self.tentativas):
+        for n in range(self.tentativas if metodo == "GET" else 1):     # a pergunta não vale a espera: sem resposta, baixa
             if n:
                 time.sleep(self.espera * 3 ** (n - 1))
             try:
@@ -179,6 +179,8 @@ class Baixador:
 
     def igual(self, antes: dict) -> bool:
         """O arquivo da ANP é o mesmo de `antes`? Na dúvida, não (baixa de novo)."""
+        if not (antes.get("etag") or antes.get("modificado")):      # sem com o que comparar, nem pergunta
+            return False
         try:
             _, h = self._pedir(antes["url"], "HEAD")
         except Problema:

@@ -57,6 +57,7 @@ jobs:
           fi
       - name: Buscar e conferir
         id: preparar
+        timeout-minutes: 100         # menor que o do passo inteiro: assim a demora conta como falha, e o aviso sai
         env:
           ACEITAR: ${{ inputs.aceitar_reducao }}
         run: |
@@ -93,6 +94,7 @@ jobs:
           path: saida
       - name: Publicar
         if: needs.preparar.outputs.mudou == 'true'
+        timeout-minutes: 60
         run: |
           antes=$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)
           if ! gh release view "$ETIQUETA" >/dev/null 2>&1; then

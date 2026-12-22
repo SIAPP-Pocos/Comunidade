@@ -48,6 +48,7 @@ Se algo não confere, ele **não publica** (a cópia anterior continua no ar) e 
 |---|---|
 | **A ANP não entregou…** | O site estava fora do ar. Rode de novo no dia seguinte (Run workflow). |
 | **Tinha N linhas e agora tem M**, **sumiram os meses**, **o ano sumiu** | Abra a página da ANP e veja se ela tirou mesmo os dados. Se sim, Run workflow marcando **Publicar mesmo que a ANP tenha tirado linhas**. Diferença de até 0,5% das linhas passa sem aviso. |
+| **O motivo está no registro da execução** | A execução passou do tempo ou parou no meio. Abra o registro; se o site da ANP estava lento, rode de novo. |
 | **Colunas que o robô não conhece**, **faltam as colunas**, **não achei** | A ANP mudou o formato. É preciso atualizar `ferramentas/dados_anp.py`. |
 
 A publicação `dados-anp` fica marcada como pré-lançamento de propósito: o SIAPP procura a base das contribuições na

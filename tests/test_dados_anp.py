@@ -90,6 +90,30 @@ def test_sem_mudanca_nao_baixa_nem_publica(tmp_path):
     assert [u for m, u in anp.pedidos if m == "GET"] == [d.PAGINA_PRODUCAO]
 
 
+def test_sem_data_nem_etag_baixa_de_novo_sem_perguntar(tmp_path):
+    """É o caso do site da ANP hoje: perguntar arquivo por arquivo só atrasava, e a execução passava de duas horas."""
+    class SemEtag(ANP):
+        def _pedir(self, url, metodo):
+            return super()._pedir(url, metodo)[0], {}
+    anp = SemEtag()
+    ind, _ = rodar(anp, tmp_path / "a")
+    anp.pedidos.clear()
+    novo, prob = rodar(anp, tmp_path / "b", ind)
+    assert prob == [] and novo["mudou"] is False
+    assert {m for m, _ in anp.pedidos} == {"GET"}
+
+
+def test_pergunta_sem_resposta_nao_e_repetida(monkeypatch):
+    monkeypatch.setattr(d.time, "sleep", lambda s: pytest.fail("não devia esperar"))
+    pedidos = []
+
+    def abrir(req, timeout):
+        pedidos.append(req.get_method())
+        raise OSError()
+    assert d.Baixador(abrir=abrir).igual({"url": "https://www.gov.br/anp/x.csv", "etag": "a", "bytes": 1}) is False
+    assert pedidos == ["HEAD"]
+
+
 def test_so_o_ano_que_mudou_e_refeito(tmp_path):
     anp = ANP()
     ind, _ = rodar(anp, tmp_path / "a")
