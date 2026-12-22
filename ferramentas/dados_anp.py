@@ -23,6 +23,7 @@ import time
 import unicodedata
 import urllib.error
 import urllib.request
+import zipfile
 from datetime import datetime, timezone
 from html.parser import HTMLParser
 from urllib.parse import quote, urljoin
@@ -105,23 +106,28 @@ def _anos(url: str) -> tuple[int, int] | None:
     return None
 
 
-def listar(html: str) -> list[dict]:
-    """Os arquivos de produção da página (as mesmas regras do SIAPP), na ordem em que um corrige o outro."""
+def listar(html: str, ignorados: list[str] | None = None) -> list[dict]:
+    """Os arquivos de produção da página (as mesmas regras do SIAPP), na ordem em que um corrige o outro. Em
+    `ignorados` entram os outros arquivos de dados da página, para o registro da execução."""
     p = _Links()
     p.feed(html)
     achados: dict[str, dict] = {}
     for href in p.hrefs:
         url = urljoin(PAGINA_PRODUCAO, href).split("?")[0].split("#")[0]
-        if not url.startswith("https://www.gov.br/anp/") or not url.lower().endswith(".csv"):
+        if not url.startswith("https://www.gov.br/anp/") or not url.lower().endswith((".csv", ".zip")):
             continue
-        if "/pt/" in url or "/pm/" in url:
+        if ("/pt/" in url or "/pm/" in url) and url.lower().endswith(".csv"):
             anos = _anos(url)
             if anos:
                 achados[url] = {"tipo": "poco", "url": url, "de": anos[0], "ate": anos[1], "mes": 0}
         elif "producao-por-zona/" in url:
-            m = re.search(r"(\d{2})[-_]?(\d{4})\.csv$", url, re.I)
+            # o ano corrente sai em um CSV por mês; os anteriores, em um ZIP por ano (2025.zip)
+            m = re.search(r"(\d{2})[-_]?(\d{4})\.csv$", url, re.I) or re.search(r"/()(20\d{2})\.zip$", url, re.I)
             if m:
-                achados[url] = {"tipo": "zona", "url": url, "de": int(m[2]), "ate": int(m[2]), "mes": int(m[1])}
+                achados[url] = {"tipo": "zona", "url": url, "de": int(m[2]), "ate": int(m[2]), "mes": int(m[1] or 0)}
+    if ignorados is not None:
+        todos = {urljoin(PAGINA_PRODUCAO, h).split("?")[0].split("#")[0] for h in p.hrefs}
+        ignorados += sorted(u for u in todos - set(achados) if re.search(r"\.(csv|zip|xlsx?|ods)$", u, re.I))
     return sorted(achados.values(), key=lambda a: (a["tipo"], a["de"], a["mes"], a["url"]))
 
 
@@ -182,6 +188,27 @@ class Baixador:
 
 
 # ---------------------------------------------------------------- ler e juntar
+def ler_arquivo(dados: bytes, tipo: str, url: str) -> dict[int, list[list[str]]]:
+    """Um CSV, ou um ZIP com vários."""
+    if not url.lower().endswith(".zip"):
+        return ler_producao(dados, tipo, url)
+    nome, anos = url.rsplit("/", 1)[-1], {}
+    try:
+        with zipfile.ZipFile(io.BytesIO(dados)) as z:
+            itens = sorted((i for i in z.infolist() if not i.is_dir()), key=lambda i: i.filename)
+            if sum(i.file_size for i in itens) > MAX_BYTES:
+                raise Problema(f"{nome}: grande demais depois de aberto.")
+            csvs = [i for i in itens if i.filename.lower().endswith(".csv")]
+            if not csvs or len(csvs) != len(itens):
+                raise Problema(f"{nome}: esperava só CSV, e tem {', '.join(i.filename for i in itens[:15])}.")
+            for i in csvs:
+                for ano, linhas in ler_producao(z.read(i), tipo, f"{nome}/{i.filename.replace('/', ' > ')}").items():
+                    anos.setdefault(ano, []).extend(linhas)
+    except (zipfile.BadZipFile, NotImplementedError, RuntimeError) as e:
+        raise Problema(f"{nome}: o ZIP não abre ({type(e).__name__}).") from e
+    return anos
+
+
 def ler_producao(dados: bytes, tipo: str, url: str) -> dict[int, list[list[str]]]:
     """As linhas do arquivo por ano, nas colunas padrão, com os valores como a ANP escreveu."""
     t, nome = TIPOS[tipo], url.rsplit("/", 1)[-1]
@@ -346,7 +373,7 @@ def producao(bx: Baixador, pasta: str, arquivos: list[dict], tipo: str, antes: d
                 if u not in lidos:
                     avisar(f"baixando {u.rsplit('/', 1)[-1]}")
                     dados, fichas[u] = bx.fonte(u)
-                    lidos[u] = ler_producao(dados, tipo, u)
+                    lidos[u] = ler_arquivo(dados, tipo, u)
                 partes.append(lidos[u].get(ano, []))
         except Problema as e:
             if str(e) not in problemas:
@@ -393,7 +420,10 @@ def preparar(pasta: str, anterior: dict | None = None, bx: Baixador | None = Non
     except Problema as e:
         problemas.append(str(e))
     try:
-        arquivos = listar(decodificar(bx.ler(PAGINA_PRODUCAO)))
+        ignorados: list[str] = []
+        arquivos = listar(decodificar(bx.ler(PAGINA_PRODUCAO)), ignorados)
+        for u in ignorados:
+            avisar(f"fora da cópia: {u}")
         for tipo in TIPOS:
             ind[f"producao_{tipo}"], p = producao(bx, pasta, arquivos, tipo, antes.get(f"producao_{tipo}", {}),
                                                   so_anos, avisar)

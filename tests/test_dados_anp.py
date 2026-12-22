@@ -4,6 +4,7 @@ import gzip
 import hashlib
 import io
 import sys
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -106,6 +107,26 @@ def test_linha_curta_vale_e_linha_deslocada_nao():
     longa = "2018,01/2018,RN,Potiguar,A,1-A-1-RN,TERRA,X," + ",".join("1" * 14) + "\n"
     with pytest.raises(d.Problema, match="Exemplo: `2018,01/2018"):
         d.ler_producao((cab + "\n" + longa).encode(), "poco", "x.csv")
+
+
+def test_anos_passados_da_zona_vem_em_zip(tmp_path):
+    def zipar(**arqs):
+        b = io.BytesIO()
+        with zipfile.ZipFile(b, "w") as z:
+            for nome, dados in arqs.items():
+                z.writestr(nome.replace("_csv", ".csv").replace("_txt", ".txt"), dados)
+        return b.getvalue()
+    anp = ANP()
+    jan, fev = (zona(("AÇU", "1-A-1-RN", f"01/{m}/2025", "2,00")) for m in ("01", "02"))
+    anp.arq[ZON + "2025.zip"] = zipar(a_csv=jan, b_csv=fev)
+    ind, prob = rodar(anp, tmp_path / "a")
+    assert prob == [] and ind["producao_zona"]["2025"]["meses"] == ["2025-01", "2025-02"]
+    # virada do ano: os CSVs mensais de 2026 dão lugar ao ZIP, sem perder meses
+    anp.arq[ZON + "2026.zip"] = zipar(a_csv=anp.arq.pop(ZONA4), b_csv=anp.arq.pop(ZONA5))
+    novo, prob = rodar(anp, tmp_path / "b", ind)
+    assert prob == [] and novo["mudou"] is False
+    anp.arq[ZON + "2025.zip"] = zipar(a_csv=jan, leia_txt=b"x")
+    assert "esperava só CSV" in rodar(anp, tmp_path / "c", ind)[1][0]
 
 
 def test_registro_repetido_vale_o_do_ultimo_arquivo():
