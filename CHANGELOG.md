@@ -6,6 +6,9 @@ compilada** é publicada com etiquetas `vAAAA.MM.N`.
 
 ## [Não lançado]
 ### Adicionado
+- **Dados públicos da ANP, todo mês:** a tabela de poços e a produção por poço e por zona, em um arquivo por ano, na
+  publicação "Dados públicos da ANP", separada da base das contribuições. Se a ANP tirar dados ou mudar o formato, a
+  cópia anterior continua no ar e um aviso é aberto. Ver [Dados da ANP](docs/dados-anp.md).
 - **Receber pacote enviado pelo SIAPP (1.4)**: workflow `receber pacote` e `ferramentas/receber_pacote.py`. O
   SIAPP manda o pacote como issue (cabeçalho e partes em comentários); o robô junta, confere o SHA-256, valida e
   abre o pull request no nome de quem enviou, ou comenta o motivo e fecha a issue.
