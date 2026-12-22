@@ -208,6 +208,7 @@ def ler_producao(dados: bytes, tipo: str, url: str) -> dict[int, list[list[str]]
     i_periodo = t["colunas"].index(t["periodo"])
     anos: dict[int, list[list[str]]] = {}
     ruins = total = 0
+    exemplo = ""
     for linha in leitor:
         if not any(c.strip() for c in linha):
             continue
@@ -217,12 +218,14 @@ def ler_producao(dados: bytes, tipo: str, url: str) -> dict[int, list[list[str]]
             if i >= 0:
                 nova[i] = valor.strip()
         m = re.fullmatch(r"(?:\d{1,2}/)?(\d{1,2})/(\d{4})(?: .*)?", nova[i_periodo])
-        if not m or not 1 <= int(m[1]) <= 12 or len(linha) < len(lugar):
+        # linha mais curta: a ANP deixou de fora os vazios do fim. Mais longa com valor sobrando: colunas fora do lugar
+        if not m or not 1 <= int(m[1]) <= 12 or any(c.strip() for c in linha[len(lugar):]):
             ruins += 1
+            exemplo = exemplo or ",".join(linha)[:200]
             continue
         anos.setdefault(int(m[2]), []).append(nova)
     if not anos or ruins > total * LINHAS_RUINS_ACEITAS:
-        raise Problema(f"{nome}: {ruins} de {total} linhas não puderam ser lidas.")
+        raise Problema(f"{nome}: {ruins} de {total} linhas não puderam ser lidas. Exemplo: `{exemplo}`")
     return anos
 
 
@@ -249,6 +252,19 @@ def juntar(tipo: str, partes: list[list[list[str]]]) -> list[list[str]]:
 def meses(tipo: str, linhas: list[list[str]]) -> list[str]:
     i = TIPOS[tipo]["colunas"].index(TIPOS[tipo]["periodo"])
     return sorted(f"{a}-{m:02d}" for a, m in {_mes(ln[i]) for ln in linhas})
+
+
+def total_oleo(tipo: str, linhas: list[list[str]]) -> float:
+    """Soma da coluna de óleo, só para o registro da execução (conferir a olho se o ano faz sentido)."""
+    i = next(k for k, c in enumerate(TIPOS[tipo]["colunas"]) if "Óleo" in c)
+    soma = 0.0
+    for ln in linhas:
+        v = ln[i].replace(".", "").replace(",", ".") if "," in ln[i] else ln[i]
+        try:
+            soma += float(v or 0)
+        except ValueError:
+            pass
+    return soma
 
 
 def para_csv(colunas: list[str], linhas: list[list[str]]) -> bytes:
@@ -342,6 +358,8 @@ def producao(bx: Baixador, pasta: str, arquivos: list[dict], tipo: str, antes: d
                 problemas.append(f"{t['arquivo']} {ano}: ficou sem nenhuma linha.")
             continue
         m = meses(tipo, linhas)
+        avisar(f"{t['arquivo']} {ano}: {len(linhas)} linhas, {m[0]} a {m[-1]} ({len(m)} meses), "
+               f"óleo somado {total_oleo(tipo, linhas):,.0f}")
         problemas += encolheu(f"{t['arquivo']} {ano}", velho, len(linhas), m)
         saida[str(ano)] = gravar(pasta, f"{t['arquivo']}-{ano}", para_csv(t["colunas"], linhas), linhas=len(linhas),
                                  meses=m, fontes=[fichas[u] for u in usa])
@@ -438,7 +456,8 @@ def main(argv=None) -> int:
         if anterior.get("formato") != FORMATO:
             anterior = None
     so_anos = tuple(int(x) for x in a.anos.split("-")) if a.anos else None
-    ind, problemas = preparar(a.saida, anterior, aceitar_reducao=a.aceitar_reducao, so_anos=so_anos)
+    ind, problemas = preparar(a.saida, anterior, aceitar_reducao=a.aceitar_reducao, so_anos=so_anos,
+                              avisar=lambda t: print(t, flush=True))
     if problemas:
         texto = "".join(f"- {p}\n" for p in problemas)
         with open(os.path.join(a.saida, "problemas.md"), "w", encoding="utf-8") as f:

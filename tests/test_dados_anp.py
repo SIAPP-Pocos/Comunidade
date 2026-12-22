@@ -98,6 +98,16 @@ def test_so_o_ano_que_mudou_e_refeito(tmp_path):
     assert novo["producao_poco"]["1983"] == ind["producao_poco"]["1983"]
 
 
+def test_linha_curta_vale_e_linha_deslocada_nao():
+    cab = ",".join(d.COLUNAS_POCO)
+    curta = "2018,01/2018,RN,Potiguar,A,1-A-1-RN,TERRA,X,5\n"
+    linhas = d.ler_producao((cab + "\n" + curta).encode(), "poco", "x.csv")[2018]
+    assert linhas[0][8] == "5" and len(linhas[0]) == len(d.COLUNAS_POCO)
+    longa = "2018,01/2018,RN,Potiguar,A,1-A-1-RN,TERRA,X," + ",".join("1" * 14) + "\n"
+    with pytest.raises(d.Problema, match="Exemplo: `2018,01/2018"):
+        d.ler_producao((cab + "\n" + longa).encode(), "poco", "x.csv")
+
+
 def test_registro_repetido_vale_o_do_ultimo_arquivo():
     a = [["2015", "07/2015", "", "", "A", "P", "", "X", "1"] + [""] * 12] * 2
     b = [["2015", "07/2015", "", "", "a", "P", "", "x", "2"] + [""] * 12]
