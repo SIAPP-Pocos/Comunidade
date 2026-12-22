@@ -63,6 +63,9 @@ COLUNAS_CADASTRO = ("POCO", "CADASTRO", "OPERADOR", "ESTADO", "BACIA", "CAMPO", 
                     "LONGITUDE_BASE_DD")
 
 
+MESES = {m: i for i, m in enumerate("jan fev mar abr mai jun jul ago set out nov dez".split(), 1)}
+
+
 class Problema(Exception):
     """Algo que impede a publicação, dito para o mantenedor."""
 
@@ -209,8 +212,21 @@ def ler_arquivo(dados: bytes, tipo: str, url: str) -> dict[int, list[list[str]]]
     return anos
 
 
+def _desembrulhar(linha: list[str], sep: str) -> list[str]:
+    """Em alguns arquivos da ANP (terra 2018, mar 2019 a 2021), a linha inteira vem entre aspas, como uma célula só."""
+    if len(linha) > 1 and any(c.strip() for c in linha[1:]) or not linha or sep not in linha[0]:
+        return linha
+    return next(csv.reader([linha[0]], delimiter=sep), linha)
+
+
+def _mes_em_numero(texto: str) -> str:
+    """'nov/2025' → '11/2025' (terra, 4º trimestre de 2025)."""
+    m = re.fullmatch(r"([a-zç]{3})[a-zç]*\.?[/-](\d{4})", texto.strip().lower())
+    return f"{MESES[m[1]]:02d}/{m[2]}" if m and m[1] in MESES else texto
+
+
 def ler_producao(dados: bytes, tipo: str, url: str) -> dict[int, list[list[str]]]:
-    """As linhas do arquivo por ano, nas colunas padrão, com os valores como a ANP escreveu."""
+    """As linhas do arquivo por ano, nas colunas padrão, com os valores como a ANP escreveu (só o mês por extenso vira número)."""
     t, nome = TIPOS[tipo], url.rsplit("/", 1)[-1]
     texto = decodificar(dados)
     padrao = {cab(c): i for i, c in enumerate(t["colunas"])}
@@ -232,7 +248,7 @@ def ler_producao(dados: bytes, tipo: str, url: str) -> dict[int, list[list[str]]
     faltam = [c for c in t["essenciais"] if padrao[cab(c)] not in lugar]
     if faltam:
         raise Problema(f"{nome}: faltam as colunas {', '.join(faltam)}.")
-    i_periodo = t["colunas"].index(t["periodo"])
+    i_periodo, i_ambiente = t["colunas"].index(t["periodo"]), t["colunas"].index("Ambiente")
     anos: dict[int, list[list[str]]] = {}
     ruins = total = 0
     exemplo = ""
@@ -240,19 +256,23 @@ def ler_producao(dados: bytes, tipo: str, url: str) -> dict[int, list[list[str]]
         if not any(c.strip() for c in linha):
             continue
         total += 1
+        linha = _desembrulhar(linha, sep)
         nova = [""] * len(t["colunas"])
         for valor, i in zip(linha, lugar):
             if i >= 0:
                 nova[i] = valor.strip()
+        nova[i_periodo] = _mes_em_numero(nova[i_periodo])
         m = re.fullmatch(r"(?:\d{1,2}/)?(\d{1,2})/(\d{4})(?: .*)?", nova[i_periodo])
         # linha mais curta: a ANP deixou de fora os vazios do fim. Mais longa com valor sobrando: colunas fora do lugar
-        if not m or not 1 <= int(m[1]) <= 12 or any(c.strip() for c in linha[len(lugar):]):
+        if (not m or not 1 <= int(m[1]) <= 12 or any(c.strip() for c in linha[len(lugar):])
+                or cab(nova[i_ambiente]) not in ("terra", "mar", "")):
             ruins += 1
-            exemplo = exemplo or ",".join(linha)[:200]
+            exemplo = exemplo or " | ".join(linha)[:300]
             continue
         anos.setdefault(int(m[2]), []).append(nova)
     if not anos or ruins > total * LINHAS_RUINS_ACEITAS:
-        raise Problema(f"{nome}: {ruins} de {total} linhas não puderam ser lidas. Exemplo: `{exemplo}`")
+        raise Problema(f"{nome}: {ruins} de {total} linhas não puderam ser lidas. Exemplo: `{exemplo}`. "
+                       f"Cabeçalho: `{' | '.join(cabecalho)}`")
     return anos
 
 

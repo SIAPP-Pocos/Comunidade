@@ -17,7 +17,8 @@ O final do nome muda quando o conteúdo muda. Para achar o arquivo certo, comece
 fixo `https://github.com/SIAPP-Pocos/Comunidade/releases/download/dados-anp/indice.json`.
 
 Os valores são os da ANP, sem nenhuma conta, com as unidades no nome da coluna (na produção por poço, "Mm³" é mil m³).
-Na produção, o robô só separa os arquivos por ano e padroniza o cabeçalho e o UTF-8. Se dois arquivos da ANP trazem o
+Na produção, o robô só separa os arquivos por ano e padroniza o cabeçalho, a ordem das colunas, o mês (`nov/2025` vira
+`11/2025`) e o UTF-8. Alguns arquivos da ANP trazem linhas inteiras entre aspas; ele também as lê. Se dois arquivos da ANP trazem o
 mesmo campo, poço, mês e instalação (ou zona), vale o mais novo.
 
 ## Uso e citação

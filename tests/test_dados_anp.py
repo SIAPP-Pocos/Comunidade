@@ -105,8 +105,22 @@ def test_linha_curta_vale_e_linha_deslocada_nao():
     linhas = d.ler_producao((cab + "\n" + curta).encode(), "poco", "x.csv")[2018]
     assert linhas[0][8] == "5" and len(linhas[0]) == len(d.COLUNAS_POCO)
     longa = "2018,01/2018,RN,Potiguar,A,1-A-1-RN,TERRA,X," + ",".join("1" * 14) + "\n"
-    with pytest.raises(d.Problema, match="Exemplo: `2018,01/2018"):
+    with pytest.raises(d.Problema, match="Exemplo: `2018 . 01/2018"):
         d.ler_producao((cab + "\n" + longa).encode(), "poco", "x.csv")
+
+
+def test_linha_inteira_entre_aspas_e_mes_por_extenso():
+    cab = ",".join(d.COLUNAS_POCO)
+    inteira = '"2019,01/2019,Alagoas,Alagoas,PARU,4-ALS-39-AL,Mar,Estação,0,""624,251"",0,""5557,15"",""334,501"",,,,,,,,"\n'
+    normal = "2019,02/2019,Alagoas,Alagoas,PARU,4-ALS-39-AL,Mar,Estação,0,0,0,0,0,,,,,,,,\n"
+    a, b = d.ler_producao((cab + "\n" + inteira + normal).encode(), "poco", "x.csv")[2019]
+    assert a[4:13] == ["PARU", "4-ALS-39-AL", "Mar", "Estação", "0", "624,251", "0", "5557,15", "334,501"] and b[8] == "0"
+    outra_ordem = ("Ano,Mês/Ano,Campo,Estado,Instalação,Poço,Bacia,Ambiente," + ",".join(d.COLUNAS_POCO[8:])
+                   + '\n2025,nov/2025,LAGOA,Espírito Santo,Tanque,7-LS-14-ES,Espírito Santo,TERRA,"115,937",0,"3,246",0,"412,687"' + "," * 8)
+    [c] = d.ler_producao(outra_ordem.encode(), "poco", "x.csv")[2025]
+    assert (c[1], c[4], c[5], c[6], c[8]) == ("11/2025", "LAGOA", "7-LS-14-ES", "TERRA", "115,937")
+    with pytest.raises(d.Problema, match="não puderam"):          # cabeçalho numa ordem e valores em outra
+        d.ler_producao((cab + "\n" + outra_ordem.split("\n")[1]).encode(), "poco", "x.csv")
 
 
 def test_anos_passados_da_zona_vem_em_zip(tmp_path):
